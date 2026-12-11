@@ -66,6 +66,7 @@ type SourceStatus struct {
 	ToneMappingGridRows    int                      `json:"tone_mapping_grid_rows,omitempty"`
 	OpticalSignalState     string                   `json:"optical_signal_state,omitempty"`
 	OpticalSignalReason    string                   `json:"optical_signal_reason,omitempty"`
+	FrameCleanupGuard      *FrameCleanupGuardStatus `json:"frame_cleanup_guard,omitempty"`
 	CapabilityInventory    capability.Inventory     `json:"capability_inventory"`
 	CapabilityPlan         capability.Plan          `json:"capability_plan"`
 }
@@ -461,8 +462,9 @@ func (service *graphService) snapshot(now time.Time) (SourceStatus, map[string]S
 		ToneMappingGainMin: runtime.observedToneGainMin, ToneMappingGainMax: runtime.observedToneGainMax,
 		ToneMappingUpdates: runtime.observedToneUpdates, ToneMappingGridColumns: runtime.plan.ToneMappingGridColumns,
 		ToneMappingGridRows: runtime.plan.ToneMappingGridRows, OpticalSignalState: health.OpticalSignalState,
-		OpticalSignalReason: health.OpticalSignalReason, CapabilityInventory: runtime.effectiveCapabilityInventoryLocked(now),
-		CapabilityPlan: runtime.capabilityPlan,
+		OpticalSignalReason: health.OpticalSignalReason, FrameCleanupGuard: health.FrameCleanupGuard,
+		CapabilityInventory: runtime.effectiveCapabilityInventoryLocked(now),
+		CapabilityPlan:      runtime.capabilityPlan,
 	}
 	if source.CapabilityInventory.Schema == "" {
 		source.CapabilityInventory = runtime.plan.CapabilityInventory

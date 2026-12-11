@@ -21,6 +21,14 @@ import (
 	"github.com/Josepavese/videosluice/routing"
 )
 
+// routingControlTestTimeout is the single generous bound for test-side
+// synchronization around the routing control server. The product keeps its own
+// action deadline (routingControlActionTimeout); this bound only stops a
+// genuinely hung test and is large enough for CI scheduler and SQLite commit
+// contention. Completion is signaled through channels first; this bound is a
+// hang guard, and a test that hits it reports the actual observed state.
+const routingControlTestTimeout = 30 * time.Second
+
 func TestRoutingFailureLogsBoundedQuotedCauseAndKeepsPublicReplySafe(t *testing.T) {
 	var output bytes.Buffer
 	previous := log.Writer()
@@ -50,6 +58,9 @@ type routingControlStub struct {
 	applyErr     error
 	applyEntered chan<- struct{}
 	applyRelease <-chan struct{}
+	// applyDone is closed when the gated apply returns, so tests can await the
+	// operation's completion signal instead of racing wall-clock deadlines.
+	applyDone chan<- struct{}
 }
 
 func (controller *routingControlStub) Snapshot(time.Time) videobroker.Status {
@@ -106,7 +117,7 @@ func (controller *routingControlStub) PreviewRouting(
 }
 
 func (controller *routingControlStub) ApplyRoutingObserved(
-	_ context.Context,
+	ctx context.Context,
 	catalog routing.Catalog,
 	store *routing.Store,
 	expectedRevision uint64,
@@ -121,11 +132,16 @@ func (controller *routingControlStub) ApplyRoutingObserved(
 		default:
 		}
 	}
+	if controller.applyDone != nil {
+		defer close(controller.applyDone)
+	}
 	if controller.applyRelease != nil {
+		// Deterministic gate: wait for the test's release signal, or stop when
+		// the operation context ends (shutdown/cancel). No wall-clock deadline.
 		select {
 		case <-controller.applyRelease:
-		case <-time.After(2 * time.Second):
-			return routing.Plan{}, errors.New("test apply release timed out")
+		case <-ctx.Done():
+			return routing.Plan{}, ctx.Err()
 		}
 	}
 	controller.mu.Lock()
@@ -157,8 +173,9 @@ func TestRoutingControlSerializesMutationsAndRetainsTerminalProgress(t *testing.
 	store, socketPath := routingControlStore(t)
 	entered := make(chan struct{}, 1)
 	release := make(chan struct{})
+	applyDone := make(chan struct{})
 	controller := &routingControlStub{
-		plan: plan, applyEntered: entered, applyRelease: release,
+		plan: plan, applyEntered: entered, applyRelease: release, applyDone: applyDone,
 	}
 	cancel, done := startRoutingControlServer(t, socketPath, catalog, store, controller)
 	defer stopRoutingControlServer(t, cancel, done, socketPath)
@@ -173,7 +190,7 @@ func TestRoutingControlSerializesMutationsAndRetainsTerminalProgress(t *testing.
 	}
 	select {
 	case <-entered:
-	case <-time.After(time.Second):
+	case <-time.After(routingControlTestTimeout):
 		t.Fatal("slow operation did not start")
 	}
 	readStarted := time.Now()
@@ -211,6 +228,13 @@ func TestRoutingControlSerializesMutationsAndRetainsTerminalProgress(t *testing.
 		t.Fatalf("running progress is wrong: %+v", progress)
 	}
 	close(release)
+	// Await the stub's completion signal instead of racing a wall-clock
+	// deadline against scheduler and SQLite commit latency.
+	select {
+	case <-applyDone:
+	case <-time.After(routingControlTestTimeout):
+		t.Fatal("slow apply did not return after release")
+	}
 	completed := awaitRoutingOperation(t, socketPath, "apply-slow-1")
 	if completed.State != routing.ControlOperationSucceeded || completed.Phase != "complete" {
 		t.Fatalf("terminal progress is wrong: %+v", completed)
@@ -332,7 +356,7 @@ func TestRoutingControlServerRejectsMalformedAndSanitizesRuntimeErrors(t *testin
 	cancel, done := startRoutingControlServer(t, socketPath, catalog, store, controller)
 	defer stopRoutingControlServer(t, cancel, done, socketPath)
 
-	connection, err := net.DialTimeout("unix", socketPath, time.Second)
+	connection, err := net.DialTimeout("unix", socketPath, routingControlTestTimeout)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -504,7 +528,7 @@ func startRoutingControlServer(
 	ctx, cancel := context.WithCancel(context.Background())
 	done := make(chan error, 1)
 	go func() { done <- serveRoutingControl(ctx, path, catalog, store, controller) }()
-	deadline := time.Now().Add(2 * time.Second)
+	deadline := time.Now().Add(routingControlTestTimeout)
 	for time.Now().Before(deadline) {
 		if info, err := os.Lstat(path); err == nil && info.Mode()&os.ModeSocket != 0 {
 			metadata, ok := info.Sys().(*syscall.Stat_t)
@@ -534,8 +558,8 @@ func stopRoutingControlServer(
 		if err != nil {
 			t.Fatal(err)
 		}
-	case <-time.After(2 * time.Second):
-		t.Fatal("routing control server did not stop")
+	case <-time.After(routingControlTestTimeout):
+		t.Fatalf("routing control server did not stop within %s", routingControlTestTimeout)
 	}
 	if _, err := os.Lstat(path); !errors.Is(err, os.ErrNotExist) {
 		t.Fatalf("routing control endpoint survived shutdown: %v", err)
@@ -548,12 +572,12 @@ func exchangeRoutingControl(
 	request routing.ControlRequest,
 ) routing.ControlResponse {
 	t.Helper()
-	connection, err := net.DialTimeout("unix", path, time.Second)
+	connection, err := net.DialTimeout("unix", path, routingControlTestTimeout)
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer connection.Close()
-	_ = connection.SetDeadline(time.Now().Add(2 * time.Second))
+	_ = connection.SetDeadline(time.Now().Add(routingControlTestTimeout))
 	if err := json.NewEncoder(connection).Encode(request); err != nil {
 		t.Fatal(err)
 	}
@@ -573,7 +597,8 @@ func awaitRoutingOperation(
 	operationID string,
 ) routing.ControlOperation {
 	t.Helper()
-	deadline := time.Now().Add(2 * time.Second)
+	deadline := time.Now().Add(routingControlTestTimeout)
+	var last routing.ControlOperation
 	for time.Now().Before(deadline) {
 		response := exchangeRoutingControl(t, path, routing.ControlRequest{
 			Schema: routing.ControlSchema, RequestID: "progress-1",
@@ -582,12 +607,13 @@ func awaitRoutingOperation(
 		if !response.OK || response.Operation == nil {
 			t.Fatalf("progress failed: %+v", response)
 		}
-		if response.Operation.State != routing.ControlOperationRunning {
-			return *response.Operation
+		last = *response.Operation
+		if last.State != routing.ControlOperationRunning {
+			return last
 		}
 		time.Sleep(10 * time.Millisecond)
 	}
-	t.Fatalf("operation %s did not finish", operationID)
+	t.Fatalf("operation %s did not finish within %s; last observed progress: %+v", operationID, routingControlTestTimeout, last)
 	return routing.ControlOperation{}
 }
 

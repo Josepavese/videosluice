@@ -79,3 +79,16 @@ Evidence outside Git:
 `test-board-f97b54-trial-{journal.txt,failure-root-log.txt}`,
 `test-board-f97b54-observation-13.json`, `test-board-f97b54-recovery-progress-1.log`,
 `surface-copy-budget-retirement-{red,integration-final,race}.log`.
+
+## 2026-12-11 triage delta
+
+Reviewed during the open-issue triage. The code correction and its regression
+coverage remain in place and untouched by the frame-cleanup-guard work of the
+same date. Nothing further is actionable from the development workstation:
+the remaining acceptance is the integrated onboard continuation (verified
+frame drop with real source transfer and sustained tracker operation) on the
+signed test board, plus the separately owned native transfer stall history.
+Block: no access to the qualification hardware from this workstation. Unblock
+condition: onboard run of the measured release candidate with a full source
+transfer exercised across the copy-budget drop path. This issue stays OPEN
+until that evidence exists; independent work continues meanwhile.

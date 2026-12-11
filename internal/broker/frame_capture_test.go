@@ -12,9 +12,10 @@ import (
 )
 
 type captureStub struct {
-	epoch    uint64
-	retired  int
-	closeErr error
+	epoch     uint64
+	retired   int
+	closeErr  error
+	closeErrs []error
 }
 
 func (c *captureStub) SourceEpoch() uint64                        { return c.epoch }
@@ -27,7 +28,15 @@ func (c *captureStub) Run(ctx context.Context, _ source.FrameDeliveryConsumer) e
 func (c *captureStub) Snapshot(context.Context, string, uint64, source.FrameDeliveryConsumer) error {
 	return errors.New("fixture has no delivery")
 }
-func (c *captureStub) Retire(context.Context) error { c.retired++; return c.closeErr }
+func (c *captureStub) Retire(context.Context) error {
+	c.retired++
+	if len(c.closeErrs) > 0 {
+		err := c.closeErrs[0]
+		c.closeErrs = c.closeErrs[1:]
+		return err
+	}
+	return c.closeErr
+}
 
 func TestPendingFrameCleanupKeepsAdmissionHeldUntilSameReleaseCompletes(t *testing.T) {
 	joined := make(chan struct{})
@@ -50,7 +59,7 @@ func TestPendingFrameCleanupKeepsAdmissionHeldUntilSameReleaseCompletes(t *testi
 	if capture.retired != 2 || rt.pendingFrameCleanup != nil || rt.frameCleanupErr != nil {
 		t.Fatal("confirmed completion did not clear hold")
 	}
-	if err := loadFrameCleanupGuard(state); err != nil {
+	if guard, err := loadFrameCleanupGuard(state); err != nil || guard != nil {
 		t.Fatalf("confirmed completion left a restart guard: %v", err)
 	}
 	confirmed := errors.New("sdk release unconfirmed")
@@ -60,7 +69,7 @@ func TestPendingFrameCleanupKeepsAdmissionHeldUntilSameReleaseCompletes(t *testi
 	if !errors.Is(rt.frameCleanupErr, confirmed) || rt.pendingFrameCleanup != nil {
 		t.Fatal("physical release failure did not remain quarantined")
 	}
-	if err := loadFrameCleanupGuard(state); !errors.Is(err, errFrameCleanupGuardActive) {
+	if _, err := loadFrameCleanupGuard(state); !errors.Is(err, errFrameCleanupGuardActive) {
 		t.Fatalf("unconfirmed physical release lost restart guard: %v", err)
 	}
 }
@@ -96,14 +105,28 @@ func TestCapturePreparationUsesAdmittedEpochAndNeverFallsBack(t *testing.T) {
 				}
 				return
 			}
-			if err == nil || got != nil || plan.MediaEpoch != 99 {
+			if err == nil || plan.MediaEpoch != 99 {
 				t.Fatal("failed admission enabled capture", got, err, plan.MediaEpoch)
 			}
-			if mode == "partial" && (!errors.Is(err, failure) || !errors.Is(err, cleanup) || c.retired != 1) {
-				t.Fatal("partial cleanup discarded", err, c.retired)
+			if mode == "error" || mode == "nil" {
+				if got != nil {
+					t.Fatal("failed admission invented an owner", got)
+				}
+				if mode == "error" && !errors.Is(err, failure) {
+					t.Fatal("admission failure was suppressed", err)
+				}
+				return
 			}
-			if mode == "zero" && c.retired != 1 {
-				t.Fatal("invalid generation not retired")
+			// A failed admission that still owns a generation hands it to the
+			// startup cleanup path; it is never retired or dropped here.
+			if got != c || c.retired != 0 {
+				t.Fatal("failed admission discarded its owned generation", got, c.retired)
+			}
+			if mode == "partial" && !errors.Is(err, failure) {
+				t.Fatal("admission failure was suppressed", err)
+			}
+			if mode == "zero" && err == nil {
+				t.Fatal("invalid generation admitted")
 			}
 		})
 	}
@@ -149,18 +172,51 @@ func TestFramePreparationExplicitlyUnrequestedIsNotUnavailable(t *testing.T) {
 				}
 			}
 			got, err := prepareCaptureFrames(context.Background(), factory, &plan)
-			if got != nil || plan.MediaEpoch != 99 || calls != 1 {
-				t.Fatalf("invented owner/epoch: %v %d calls=%d", got, plan.MediaEpoch, calls)
+			if plan.MediaEpoch != 99 || calls != 1 {
+				t.Fatalf("invented epoch: %d calls=%d", plan.MediaEpoch, calls)
+			}
+			if mode == "owned_not_requested" {
+				// A contradictory factory decision hands its owned generation
+				// to the startup cleanup path instead of dropping it.
+				if got != owned || owned.retired != 0 {
+					t.Fatal("contradictory decision lost owned resource")
+				}
+			} else if got != nil {
+				t.Fatalf("invented owner: %v", got)
 			}
 			if (err == nil) != (mode == "not_requested") {
 				t.Fatalf("decision/failure confused: %v", err)
-			}
-			if mode == "owned_not_requested" && owned.retired != 1 {
-				t.Fatal("contradictory decision lost owned resource")
 			}
 			if mode == "mixed_failure" && !errors.Is(err, unavailable) {
 				t.Fatal("requested admission failure was suppressed")
 			}
 		})
+	}
+}
+
+// A generation whose admission failed is retired by the startup cleanup path
+// with the same bounded safe retry and guard latch as any other untransferred
+// generation: an unproven release after a failed admission still holds the
+// next generation instead of silently claiming release.
+func TestFailedPreparationHandsOwnedGenerationToStartupCleanup(t *testing.T) {
+	state := t.TempDir()
+	failure := errors.New("admission rejected")
+	release := errors.New("release unconfirmed")
+	capture := &captureStub{epoch: 7, closeErr: release}
+	factory := func(context.Context, source.BrokerMuxPlan) (source.FrameCapture, error) { return capture, failure }
+	rt := &videoBrokerRuntime{plan: videoBrokerPlan{StateDirectory: state}, mediaEpoch: 7}
+	plan := source.BrokerMuxPlan{SourceID: "front", MediaEpoch: 99}
+	frames, err := prepareCaptureFrames(context.Background(), factory, &plan)
+	if !errors.Is(err, failure) || frames != capture {
+		t.Fatalf("failed admission dropped its owned generation: %v %v", frames, err)
+	}
+	if err := rt.retireStartupFramesLocked(frames, captureIncidentID(7)); !errors.Is(err, release) {
+		t.Fatalf("startup cleanup did not retire the failed generation: %v", err)
+	}
+	if capture.retired != frameCleanupRetireAttempts {
+		t.Fatalf("release was latched before the bounded retry budget: %d", capture.retired)
+	}
+	if _, guardErr := loadFrameCleanupGuard(state); !errors.Is(guardErr, errFrameCleanupGuardActive) {
+		t.Fatalf("unproven release after failed admission was not latched: %v", guardErr)
 	}
 }

@@ -23,6 +23,37 @@ It is idempotent for the same incident/reset and refuses stale requests.
 An interrupted receipt write/archival leaves either the guard or its archived
 incident; restart the same request only after rechecking maintenance ownership.
 
+## Embedding integration contract
+
+The broker exposes the active latch machine-visibly before any recovery: the
+status socket source entry carries `frame_cleanup_guard` with the incident
+identity, reason, guard path, guard SHA-256, incident boot identity and the
+exact `remediation` invocation of this tool with every guard-derived value
+already filled in. The embedding supervisor reads those values from status
+and passes them through; nobody re-derives the guard SHA or the previous boot
+identity by hand. While the guard is present the source state is `degraded`
+and admission cannot succeed, so the supervisor must fail fast and report the
+condition instead of retrying capture: no restart clears the latch.
+
+Recovery is a supervisor-owned transaction, in this order: hold the
+maintenance/update lock; record the guard identity from status; stop every
+capture owner and verify quiescence (the tool checks it twice and refuses a
+running owner); confirm a physical hardware power cycle into a different boot
+— mandatory for `provider_release_unconfirmed`, and required whenever a
+`cleanup_pending` guard has not confirmed in time; run the exact `remediation`
+command filling only the integration-owned arguments (`--recovery-root` an
+independent root-owned administrative archive outside the capture state tree,
+`--state-owner-uid`, one `--owner-executable` per source owner); then start
+the source owners again and verify fresh capture, analysis and archive
+progress before declaring recovery complete.
+
+The broker retries one retirement within a bounded budget before latching, so
+an existing guard means the release stayed unproven after that budget or after
+the pending confirmation window. This contract is additive to the
+`video-broker.status.v5` source entry; the guard document schema
+`video-broker.frame-cleanup-guard.v1` is unchanged and older incident archives
+remain readable.
+
 After successful recovery, the integration may start its source owners and
 must verify fresh capture, analysis and archive progress. A service being
 active is not recording proof. This recovery does not qualify an untested
