@@ -324,6 +324,7 @@ type videoBrokerRuntime struct {
 	causalSubFrame            uint64
 	causalSubSourceEpoch      uint64
 	frameCleanupErr           error
+	frameCleanupGuard         *FrameCleanupGuardStatus
 	pendingFrameCleanup       videoproviders.FrameCapture
 	pendingFrameJoin          <-chan struct{}
 	childRunning              bool
@@ -415,6 +416,7 @@ type videoBrokerHealthSnapshot struct {
 	LastChangeAt        time.Time
 	OpticalSignalState  string
 	OpticalSignalReason string
+	FrameCleanupGuard   *FrameCleanupGuardStatus
 }
 
 type brokerClient struct {
@@ -753,7 +755,7 @@ func startVideoBroker(ctx context.Context, plan videoBrokerPlan) (*videoBrokerRu
 		uvcAdmittedModes:         make(map[string]struct{}),
 	}
 	rt.modeHealthFingerprint = cameraModeRuntimeFingerprint(plan)
-	rt.frameCleanupErr = loadFrameCleanupGuard(plan.StateDirectory)
+	rt.frameCleanupGuard, rt.frameCleanupErr = loadFrameCleanupGuard(plan.StateDirectory)
 	if rt.frameCleanupErr != nil {
 		log.Printf("[video-broker] event=frame_cleanup_guard_active err=%v action=hold_admission", rt.frameCleanupErr)
 	}
@@ -870,6 +872,15 @@ func (rt *videoBrokerRuntime) healthSnapshotLocked(now time.Time) videoBrokerHea
 	}
 	// A source with fresh valid frames remains available. Under-production is
 	// exposed per stream and must not trigger source recovery or rollback.
+	// A cleanup guard is different: it holds capture admission until the
+	// original release confirms or an independently verified hardware reset
+	// archives the incident. Surface the exact remediation so the embedding
+	// supervisor can fail fast and recover instead of retrying capture
+	// indefinitely against a latch that no restart clears.
+	if rt.frameCleanupErr != nil {
+		state = "degraded"
+		lastError = rt.frameCleanupErr.Error()
+	}
 	if state != rt.healthState || lastError != rt.healthError {
 		rt.healthState = state
 		rt.healthError = lastError
@@ -881,6 +892,7 @@ func (rt *videoBrokerRuntime) healthSnapshotLocked(now time.Time) videoBrokerHea
 		LastChangeAt:        rt.healthChangedAt,
 		OpticalSignalState:  opticalSignalState,
 		OpticalSignalReason: opticalSignalReason,
+		FrameCleanupGuard:   rt.frameCleanupGuard,
 	}
 }
 
@@ -1767,27 +1779,24 @@ func (rt *videoBrokerRuntime) ensureChildLocked(ctx context.Context) (result err
 		)
 	}
 	rt.reconcileHardwareComponentRetryScopesLocked()
-	frames, err := prepareCaptureFrames(childCtx, rt.plan.FrameCapture, &muxPlan)
+	// The startup cleanup owns every prepared generation that never transfers
+	// ownership, including one whose admission failed: retirement, the bounded
+	// safe retry and the guard latch share one path.
+	var frames videoproviders.FrameCapture
+	transferred := false
+	defer func() {
+		if frames != nil && !transferred {
+			if err := rt.retireStartupFramesLocked(frames, captureIncidentID(childEpoch)); err != nil {
+				result = errors.Join(result, fmt.Errorf("frame source startup cleanup: %w", err))
+			}
+		}
+	}()
+	frames, err = prepareCaptureFrames(childCtx, rt.plan.FrameCapture, &muxPlan)
 	if err != nil {
 		cancel()
 		rt.noteChildStartFailureLocked()
 		return fmt.Errorf("frame source admission: %w", err)
 	}
-	transferred := false
-	defer func() {
-		if frames != nil && !transferred {
-			cleanupCtx, stop := context.WithTimeout(context.Background(), time.Second)
-			defer stop()
-			if err := frames.Retire(cleanupCtx); err != nil {
-				rt.frameCleanupErr = err
-				if errors.Is(err, context.DeadlineExceeded) || errors.Is(err, context.Canceled) {
-					rt.pendingFrameCleanup = frames
-				}
-				persistFrameCleanupGuard(rt.plan.StateDirectory, captureIncidentID(childEpoch), err)
-				result = errors.Join(result, fmt.Errorf("frame source startup cleanup: %w", err))
-			}
-		}
-	}()
 	childEpoch = muxPlan.MediaEpoch
 	cmd, adapterID, err := videoproviders.BuildBrokerMuxCommand(childCtx, muxPlan)
 	if err != nil {
@@ -5244,20 +5253,15 @@ func (rt *videoBrokerRuntime) finishChild(ctx context.Context) {
 		if !framesJoined {
 			frameCleanupErr = fmt.Errorf("frame receive still running after process exit: %w", context.DeadlineExceeded)
 		} else if childFrames != nil {
-			cleanupCtx, cancel := context.WithTimeout(context.Background(), time.Second)
-			frameCleanupErr = childFrames.Retire(cleanupCtx)
-			cancel()
+			frameCleanupErr = retireFrameSource(context.Background(), childFrames)
 		}
 		rt.mu.Lock()
 		if frameCleanupErr != nil {
-			rt.frameCleanupErr = frameCleanupErr
-			if errors.Is(frameCleanupErr, context.DeadlineExceeded) || errors.Is(frameCleanupErr, context.Canceled) {
-				rt.pendingFrameCleanup = childFrames
-				if !framesJoined {
-					rt.pendingFrameJoin = childFramesDone
-				}
+			var frameCleanupJoin <-chan struct{}
+			if !framesJoined {
+				frameCleanupJoin = childFramesDone
 			}
-			persistFrameCleanupGuard(rt.plan.StateDirectory, captureIncidentID(mediaEpoch), frameCleanupErr)
+			rt.holdFrameCleanupLocked(captureIncidentID(mediaEpoch), childFrames, frameCleanupJoin, frameCleanupErr)
 			log.Printf("[video-broker] frame_source stage=cleanup_unconfirmed media_epoch=%d child_pid=%d err=%v action=hold_admission", mediaEpoch, childPID, frameCleanupErr)
 		}
 		if rt.childCmd != cmd {
@@ -5511,9 +5515,7 @@ func (rt *videoBrokerRuntime) reconcilePendingFrameCleanup(ctx context.Context) 
 			}
 		}
 		if joinReady {
-			cleanupCtx, cancel := context.WithTimeout(ctx, time.Second)
-			err := pending.Retire(cleanupCtx)
-			cancel()
+			err := retireFrameSource(ctx, pending)
 			rt.mu.Lock()
 			if rt.pendingFrameCleanup != nil && !errors.Is(err, context.DeadlineExceeded) &&
 				!errors.Is(err, context.Canceled) {
@@ -5521,18 +5523,23 @@ func (rt *videoBrokerRuntime) reconcilePendingFrameCleanup(ctx context.Context) 
 					err = clearPendingFrameCleanupGuard(rt.plan.StateDirectory, captureIncidentID(rt.mediaEpoch))
 					if err != nil {
 						log.Printf("[video-broker] frame_source stage=cleanup_guard_clear_failed media_epoch=%d err=%v action=hold_admission", rt.mediaEpoch, err)
-						rt.frameCleanupErr = err
+						if rt.frameCleanupGuard != nil {
+							rt.frameCleanupErr = rt.frameCleanupGuard.admissionError(err)
+						} else {
+							rt.frameCleanupErr = err
+						}
 						rt.mu.Unlock()
 						return
 					}
 				}
 				rt.pendingFrameCleanup = nil
 				rt.pendingFrameJoin = nil
-				rt.frameCleanupErr = err
 				if err == nil {
+					rt.frameCleanupErr = nil
+					rt.frameCleanupGuard = nil
 					log.Printf("[video-broker] frame_source stage=cleanup_confirmed media_epoch=%d action=resume_admission", rt.mediaEpoch)
 				} else {
-					persistFrameCleanupGuard(rt.plan.StateDirectory, captureIncidentID(rt.mediaEpoch), err)
+					rt.holdFrameCleanupLocked(captureIncidentID(rt.mediaEpoch), pending, nil, err)
 					log.Printf("[video-broker] frame_source stage=cleanup_failed media_epoch=%d err=%v action=hold_admission", rt.mediaEpoch, err)
 				}
 			}

@@ -305,10 +305,11 @@ Its top-level `sources` and `streams` objects are keyed by the exact schema-v3
 IDs. Every stream repeats its `type` and `source_ref`; consumers must resolve
 capture ownership through that binding rather than infer it from an endpoint
 name. A source entry owns capture process identity, admission, codec
-attestation, media epoch, processing evidence, capability inventory/plan and
-hardware recovery. A stream entry owns delivery codec, cadence, clients,
-frames, epoch, drops and disconnects. The aggregate `state` is the most severe
-source state and never replaces inspection of a required named source/stream.
+attestation, media epoch, processing evidence, capability inventory/plan,
+hardware recovery and the frame cleanup guard recovery contract. A stream
+entry owns delivery codec, cadence, clients, frames, epoch, drops and
+disconnects. The aggregate `state` is the most severe source state and never
+replaces inspection of a required named source/stream.
 
 Each source `state` describes only graph health: source process, codec attestation, frame
 freshness and required processing evidence. Each stream's `performance` reports
@@ -354,6 +355,26 @@ causal state. States are `cooldown`, `retry_due`, `trial_requested`,
 non-zero `retry_token`, exact `trial_media_epoch`, `trial_child_pid` and bounded
 `trial_deadline`; `half_open` carries `stable_after`. An empty list is the only
 stable state.
+
+An active frame cleanup guard appears as the optional `frame_cleanup_guard`
+object; its absence means that no latch holds capture admission. It carries
+the exact `incident_id`, `reason` (`cleanup_pending` while the original
+retirement can still confirm, `provider_release_unconfirmed` when it cannot),
+`guard_path`, `guard_sha256`, the incident `boot_id` when recorded, and
+`created_at`. `remediation` is the exact supported recovery invocation of
+`tools/recover_capture_guard.py` with every guard-derived value already filled
+in; only the integration-owned arguments (recovery root, state owner UID,
+owner executables) remain for the embedding application, which must never
+guess the guard SHA or previous boot identity. While the object is present the
+source `state` is `degraded` and `last_error` repeats the same actionable
+condition: capture admission cannot succeed until the original release
+confirms or an independently verified hardware power cycle is archived through
+that recovery entry point, and a supervisor must fail fast instead of retrying
+capture. A `cleanup_pending` guard clears itself when the original release
+confirms; only `provider_release_unconfirmed` requires the hardware reset
+procedure. The guard document schema is
+`video-broker.frame-cleanup-guard.v1` and `guard_sha256` hashes the exact
+guard file bytes a recovery request must present.
 
 `fanout_control_mode` reports the exact runtime worker declaration and
 `fanout_control_supported` is true only for an admitted

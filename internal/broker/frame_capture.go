@@ -4,12 +4,15 @@ import (
 	"context"
 	"errors"
 	"fmt"
+
 	"github.com/Josepavese/videosluice/internal/source"
-	"time"
 )
 
 // The admitted frame domain supplies capture identity BEFORE command building.
 // Broker delivery counters are not an authority for source capture epochs.
+// A failed admission returns the still-owned generation alongside the error:
+// the startup cleanup path retires it and latches the cleanup guard when the
+// release cannot be proven, so no caller may drop the returned owner.
 func prepareCaptureFrames(ctx context.Context, factory source.FrameCaptureFactory, plan *source.BrokerMuxPlan) (source.FrameCapture, error) {
 	if factory == nil {
 		return nil, nil
@@ -22,12 +25,7 @@ func prepareCaptureFrames(ctx context.Context, factory source.FrameCaptureFactor
 		err = errors.New("frame source returned no admitted generation")
 	}
 	if err != nil {
-		if frames != nil {
-			cleanupCtx, cancel := context.WithTimeout(context.Background(), time.Second)
-			defer cancel()
-			err = errors.Join(err, frames.Retire(cleanupCtx))
-		}
-		return nil, fmt.Errorf("frame source prepare: %w", err)
+		return frames, fmt.Errorf("frame source prepare: %w", err)
 	}
 	plan.MediaEpoch = frames.SourceEpoch()
 	return frames, nil

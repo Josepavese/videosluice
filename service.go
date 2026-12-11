@@ -18,6 +18,7 @@ type Status = broker.Status
 type SourceStatus = broker.SourceStatus
 type StreamStatus = broker.StreamStatus
 type StreamPerformance = broker.StreamPerformance
+type FrameCleanupGuardStatus = broker.FrameCleanupGuardStatus
 type StartOptions = broker.StartOptions
 
 type Service struct {
