@@ -59,7 +59,7 @@ func TestPendingFrameCleanupKeepsAdmissionHeldUntilSameReleaseCompletes(t *testi
 	if capture.retired != 2 || rt.pendingFrameCleanup != nil || rt.frameCleanupErr != nil {
 		t.Fatal("confirmed completion did not clear hold")
 	}
-	if guard, err := loadFrameCleanupGuard(state); err != nil || guard != nil {
+	if guard, err := LoadFrameCleanupGuard(state); err != nil || guard != nil {
 		t.Fatalf("confirmed completion left a restart guard: %v", err)
 	}
 	confirmed := errors.New("sdk release unconfirmed")
@@ -69,7 +69,7 @@ func TestPendingFrameCleanupKeepsAdmissionHeldUntilSameReleaseCompletes(t *testi
 	if !errors.Is(rt.frameCleanupErr, confirmed) || rt.pendingFrameCleanup != nil {
 		t.Fatal("physical release failure did not remain quarantined")
 	}
-	if _, err := loadFrameCleanupGuard(state); !errors.Is(err, errFrameCleanupGuardActive) {
+	if _, err := LoadFrameCleanupGuard(state); !errors.Is(err, errFrameCleanupGuardActive) {
 		t.Fatalf("unconfirmed physical release lost restart guard: %v", err)
 	}
 }
@@ -216,7 +216,7 @@ func TestFailedPreparationHandsOwnedGenerationToStartupCleanup(t *testing.T) {
 	if capture.retired != frameCleanupRetireAttempts {
 		t.Fatalf("release was latched before the bounded retry budget: %d", capture.retired)
 	}
-	if _, guardErr := loadFrameCleanupGuard(state); !errors.Is(guardErr, errFrameCleanupGuardActive) {
+	if _, guardErr := LoadFrameCleanupGuard(state); !errors.Is(guardErr, errFrameCleanupGuardActive) {
 		t.Fatalf("unproven release after failed admission was not latched: %v", guardErr)
 	}
 }

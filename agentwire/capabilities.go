@@ -198,6 +198,174 @@ var DefaultRegistry = mustRegistry(
 		},
 		SeeAlso: []string{"help.show", "skill.show"},
 	},
+	Capability{
+		Name:    "config.check",
+		Summary: "Validate a broker configuration and summarize its normalized product graph.",
+		Contract: "Loads the configuration document with the same public loader the broker applies " +
+			"at startup and runs the same normalization, so acceptance here means the broker would " +
+			"accept it. The aggregate response reports the normalized shape: source and stream " +
+			"count, transports, codecs and the runtime settings that govern behavior. Requesting " +
+			"--section returns the complete normalized section in detail. A document that fails " +
+			"loading or normalization is refused with a machine-readable config_invalid error whose " +
+			"message is the loader's exact refusal; a rejected document is never summarized as if " +
+			"it were valid. This command reads one file and changes nothing.",
+		Params: []Param{
+			{Name: "config", Kind: "flag", Type: "string", Required: true,
+				Contract: "Absolute path of the broker JSON configuration document."},
+			{Name: "section", Kind: "flag", Type: "string", Required: false,
+				Contract: "One top-level section of the normalized document: sources, streams or runtime. " +
+					"Returns that section complete and normalized in detail; an unknown section is " +
+					"refused with the valid list."},
+		},
+		Outputs: []OutputField{
+			{Name: "summary.shape", Contract: "Counts and identity of the normalized graph: sources, streams, transports, codecs.",
+				Budget: "Counts and short identifiers only."},
+			{Name: "summary.runtime", Contract: "The runtime settings that govern behavior (watchdog, warmup, governor, status socket).",
+				Budget: "One line per setting; the full nested structures live in the sections."},
+			{Name: "detail", Contract: "The complete normalized section named by --section.",
+				Budget: "Absent without --section; complete and normalized otherwise."},
+			{Name: "omitted", Contract: "Declared reduction with the section count and the exact continuation command.",
+				Budget: "Present whenever sections were not requested."},
+		},
+		SideEffects: ReadOnly,
+		Invariants: []string{
+			"Reads exactly one file: no configuration is written, normalized or not.",
+			"Acceptance equals the broker's own startup acceptance; this command never relaxes validation.",
+		},
+		Examples: []Example{
+			{Command: "videosluice-agent config check --config /etc/videosluice/broker.json",
+				Result: "envelope with the normalized graph shape and the runtime settings"},
+			{Command: "videosluice-agent config check --config /etc/videosluice/broker.json --section runtime",
+				Result: "the complete normalized runtime section in detail"},
+		},
+		SeeAlso: []string{"status.get", "capabilities.discover"},
+	},
+	Capability{
+		Name:    "capabilities.discover",
+		Summary: "Run the local component discovery and summarize the attested capability inventory.",
+		Contract: "Runs the same bounded local component discovery the broker runs at startup and " +
+			"returns its inventory: every discovered engine, media API and product worker with its " +
+			"availability, state and candidacy evidence. The aggregate lists one digest per " +
+			"component (ID, backend, hardware, available, state) and counts; requesting --component " +
+			"returns that component's complete record including operations and evidence. Presence " +
+			"is candidacy only: a discovered component proves that a stream can be processed only " +
+			"together with runtime attestation. Discovery probes the local system without opening " +
+			"media devices and is bounded by --probe-timeout.",
+		Params: []Param{
+			{Name: "engine-directory", Kind: "flag", Type: "string", Required: false,
+				Contract: "Absolute path of the product worker/plugin directory to probe, as the broker's " +
+					"--engine-directory. Empty probes the platform default locations."},
+			{Name: "probe-timeout", Kind: "flag", Type: "duration", Required: false, Default: "8s",
+				Contract: "Bounded discovery timeout, matching the broker's default. Refused above 60s."},
+			{Name: "component", Kind: "flag", Type: "string", Required: false,
+				Contract: "Exact component ID from the inventory. Returns that component's complete " +
+					"record in detail; unknown IDs are refused with the valid ID list."},
+		},
+		Outputs: []OutputField{
+			{Name: "summary.components", Contract: "One digest per component: ID, backend, hardware, available, state.",
+				Budget: "Digest lines; operations and evidence are in the --component detail."},
+			{Name: "summary.counts", Contract: "Component totals by availability and by hardware/software backend class.",
+				Budget: "Counts are the aggregate."},
+			{Name: "detail", Contract: "The complete record of exactly the requested --component scope.",
+				Budget: "Absent without --component; complete otherwise."},
+			{Name: "omitted", Contract: "Declared reduction with component count and the exact continuation command.",
+				Budget: "Present whenever complete component records were not requested."},
+		},
+		SideEffects: ReadOnly,
+		Invariants: []string{
+			"Candidacy is not capability: only runtime attestation proves a processed stream.",
+			"No media device is opened and no probe exceeds its timeout.",
+		},
+		Examples: []Example{
+			{Command: "videosluice-agent capabilities discover",
+				Result: "envelope with the component digests and availability counts"},
+			{Command: "videosluice-agent capabilities discover --component vpu-jpu",
+				Result: "the complete record of component vpu-jpu including its operations and evidence"},
+		},
+		SeeAlso: []string{"config.check", "status.get"},
+	},
+	Capability{
+		Name:    "guard.inspect",
+		Summary: "Read the persisted frame cleanup guard exactly as the broker enforces it at startup.",
+		Contract: "Loads the frame cleanup guard from a state directory with the same public loader " +
+			"the broker applies at startup and returns its machine-visible status: incident " +
+			"identity, reason, guard path, guard file SHA-256, incident boot identity and the exact " +
+			"remediation command with every guard-derived value filled in. No guard is an active " +
+			"ok response with active=false: absence of the latch is a positive fact, not an error. " +
+			"An invalid document is refused with guard_invalid and needs operator review, exactly " +
+			"like at startup. Use this before starting capture owners after a failure: a guard " +
+			"survives service restarts and OS boots, and only the published remediation clears it.",
+		Params: []Param{
+			{Name: "state-directory", Kind: "flag", Type: "string", Required: true,
+				Contract: "Absolute state directory of the source, the same one configured in the broker " +
+					"plan; the guard is read at its camera/frame-cleanup-guard.json path."},
+		},
+		Outputs: []OutputField{
+			{Name: "summary.active", Contract: "True when a latch holds capture admission, false when no guard exists.",
+				Budget: "Always present."},
+			{Name: "summary.guard", Contract: "The complete guard status: incident_id, reason, guard_path, guard_sha256, boot_id, created_at, remediation.",
+				Budget: "The document is small and actionable: it is carried complete whenever active."},
+			{Name: "error", Contract: "guard_invalid when the document is unreadable or malformed: operator review is required.",
+				Budget: "Never summarized as a healthy state."},
+		},
+		SideEffects: ReadOnly,
+		Invariants: []string{
+			"Never deletes, moves or edits a guard: only the published remediation clears a latch.",
+			"The loader is the broker's own: acceptance here equals startup enforcement.",
+		},
+		Examples: []Example{
+			{Command: "videosluice-agent guard inspect --state-directory /var/lib/videosluice/front",
+				Result: "envelope with active=false when no latch exists, or the complete guard and its remediation"},
+		},
+		SeeAlso: []string{"status.get", "install.inspect"},
+	},
+	Capability{
+		Name:    "install.inspect",
+		Summary: "Inspect the installed immutable release of a PAL home, optionally verifying its payload.",
+		Contract: "Reads the installed release of a PAL home through the installer's documented " +
+			"layout: the current pointer and the release manifest (schema videosluice.release.v1) " +
+			"with version, source commit, OS, architecture, variant and the complete payload file " +
+			"hashes. The aggregate reports the release identity and payload counts; --files " +
+			"returns the complete file manifest in detail; --verify recomputes every payload hash " +
+			"and reports only mismatches against the manifest, with exact counts and the exact " +
+			"continuation command when the mismatch list itself is reduced. An empty or inconsistent " +
+			"home is an error, never an empty success. This command reads only.",
+		Params: []Param{
+			{Name: "home", Kind: "flag", Type: "string", Required: false,
+				Contract: "PAL home directory to inspect. Defaults to the installer's documented home: " +
+					"$VIDEOSLUICE_HOME, else $XDG_DATA_HOME/videosluice, else ~/.local/share/videosluice."},
+			{Name: "files", Kind: "flag", Type: "bool", Required: false,
+				Contract: "Return the complete payload file manifest (path and SHA-256) in detail."},
+			{Name: "verify", Kind: "flag", Type: "bool", Required: false,
+				Contract: "Recompute every payload hash and compare with the manifest. Reports verified " +
+					"and mismatched counts plus each mismatch; a large mismatch list is reduced with " +
+					"the exact continuation command."},
+		},
+		Outputs: []OutputField{
+			{Name: "summary.release", Contract: "Release identity: version, source_commit, os, arch, variant, file count.",
+				Budget: "Scalars only."},
+			{Name: "summary.install", Contract: "Home layout facts: home path, current release pointer, payload size.",
+				Budget: "One line each."},
+			{Name: "summary.verification", Contract: "With --verify: verified and mismatched counts.",
+				Budget: "Counts are the aggregate; mismatches are listed below."},
+			{Name: "detail", Contract: "The complete payload file manifest when --files is requested.",
+				Budget: "Absent otherwise; complete otherwise."},
+			{Name: "omitted", Contract: "Declared reduction with total, shown, exact identifiers and the continuation command.",
+				Budget: "Present whenever a list (file manifest, mismatches) is reduced."},
+		},
+		SideEffects: ReadOnly,
+		Invariants: []string{
+			"Never installs, upgrades, deletes or activates anything: inspection only.",
+			"Hash verification compares against the immutable manifest; it never repairs or rewrites.",
+		},
+		Examples: []Example{
+			{Command: "videosluice-agent install inspect --home ~/.local/share/videosluice",
+				Result: "envelope with the installed release identity and payload counts"},
+			{Command: "videosluice-agent install inspect --home ~/.local/share/videosluice --verify",
+				Result: "verification counts and any payload mismatches against the manifest"},
+		},
+		SeeAlso: []string{"guard.inspect", "config.check"},
+	},
 )
 
 func mustRegistry(capabilities ...Capability) *Registry {

@@ -741,7 +741,7 @@ func cameraModeRuntimeFingerprint(plan videoBrokerPlan) string {
 	} else {
 		writeFingerprintPart(hash, "broker", cameraModeRuntimeFileDigest(executable))
 	}
-	engineDirectory := resolveEngineDirectory(plan.EngineDirectory)
+	engineDirectory := capability.ResolveEngineDirectory(plan.EngineDirectory)
 	workers := []struct {
 		name     string
 		env      string

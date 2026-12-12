@@ -123,11 +123,15 @@ func frameCleanupGuardPath(stateDirectory string) string {
 	return filepath.Join(root, cameraStateDirectoryName, "frame-cleanup-guard.json")
 }
 
+// LoadFrameCleanupGuard returns the machine-visible status of the persisted
+// guard under a state directory, exactly as the broker applies it at startup:
+// identity, evidence and the exact remediation. A non-nil error holds
+// admission for an active or invalid guard.
 // An unconfirmed release, including a pending join, survives a service restart.
 // A terminal provider failure is not auto-cleared by process restart, boot or
 // mode change; only an independently verified hardware reset may remove it.
 // The returned status is present exactly when admission is held by a guard.
-func loadFrameCleanupGuard(stateDirectory string) (*FrameCleanupGuardStatus, error) {
+func LoadFrameCleanupGuard(stateDirectory string) (*FrameCleanupGuardStatus, error) {
 	path := frameCleanupGuardPath(stateDirectory)
 	if path == "" {
 		return nil, nil

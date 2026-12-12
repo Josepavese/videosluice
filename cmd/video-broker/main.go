@@ -115,7 +115,7 @@ func runDaemon(parent context.Context, args []string, output io.Writer, openFram
 	if *discoverCapabilities {
 		directory := *engineDirectory
 		if directory == "" {
-			directory = defaultEngineDirectory()
+			directory = capability.ResolveEngineDirectory(directory)
 		}
 		inventory := capability.Discover(ctx, capability.DiscoverOptions{
 			EngineDirectory: directory,
@@ -344,14 +344,6 @@ func loadRuntimeInputMode(
 		Config: cfg, Catalog: &catalog, Plan: &plan,
 		CatalogReconciled: reconciled,
 	}, nil
-}
-
-func defaultEngineDirectory() string {
-	executable, err := os.Executable()
-	if err != nil {
-		return ""
-	}
-	return filepath.Join(filepath.Dir(executable), "bin")
 }
 
 type frameMetadataProvider interface {

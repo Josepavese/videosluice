@@ -29,6 +29,14 @@ func execute(name string, params map[string]string) (agentwire.Envelope, error) 
 		return statusGet(params)
 	case "routing.read":
 		return routingRead(params)
+	case "config.check":
+		return configCheck(params)
+	case "capabilities.discover":
+		return capabilitiesDiscover(params)
+	case "guard.inspect":
+		return guardInspect(params)
+	case "install.inspect":
+		return installInspect(params)
 	default:
 		return agentwire.Envelope{}, fmt.Errorf("capability %s has no implementation", name)
 	}

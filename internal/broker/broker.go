@@ -755,7 +755,7 @@ func startVideoBroker(ctx context.Context, plan videoBrokerPlan) (*videoBrokerRu
 		uvcAdmittedModes:         make(map[string]struct{}),
 	}
 	rt.modeHealthFingerprint = cameraModeRuntimeFingerprint(plan)
-	rt.frameCleanupGuard, rt.frameCleanupErr = loadFrameCleanupGuard(plan.StateDirectory)
+	rt.frameCleanupGuard, rt.frameCleanupErr = LoadFrameCleanupGuard(plan.StateDirectory)
 	if rt.frameCleanupErr != nil {
 		log.Printf("[video-broker] event=frame_cleanup_guard_active err=%v action=hold_admission", rt.frameCleanupErr)
 	}
@@ -1402,7 +1402,7 @@ func (rt *videoBrokerRuntime) ensureChildLocked(ctx context.Context) (result err
 		return fmt.Errorf("video broker child start deferred retry_after=%s", rt.nextChildStartAt.Sub(now).Round(time.Second))
 	}
 	rt.refreshCameraModeHealthLocked(now)
-	engineDirectory := resolveEngineDirectory(rt.plan.EngineDirectory)
+	engineDirectory := capability.ResolveEngineDirectory(rt.plan.EngineDirectory)
 	bridgePath := strings.TrimSpace(os.Getenv(rdkBrokerMuxBridgeEnv))
 	if bridgePath == "" {
 		bridgePath = filepath.Join(engineDirectory, "rdkx5_hbn_mux_bridge")
@@ -5866,17 +5866,6 @@ func valueOrUnknown(value string) string {
 		return "unknown"
 	}
 	return strings.TrimSpace(value)
-}
-
-func resolveEngineDirectory(configured string) string {
-	if directory := strings.TrimSpace(configured); directory != "" {
-		return filepath.Clean(directory)
-	}
-	executable, err := os.Executable()
-	if err == nil {
-		return filepath.Join(filepath.Dir(executable), "bin")
-	}
-	return "bin"
 }
 
 func deriveBrokerSensorPrefix(configured string) string {

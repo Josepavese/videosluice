@@ -15,14 +15,14 @@ import (
 
 func TestFrameCleanupGuardSurvivesRuntimeRestart(t *testing.T) {
 	state := t.TempDir()
-	if guard, err := loadFrameCleanupGuard(state); err != nil || guard != nil {
+	if guard, err := LoadFrameCleanupGuard(state); err != nil || guard != nil {
 		t.Fatal(err, guard)
 	}
 	persistFrameCleanupGuard(state, "incident-7", errors.New("provider release failed"))
-	if _, err := loadFrameCleanupGuard(state); !errors.Is(err, errFrameCleanupGuardActive) {
+	if _, err := LoadFrameCleanupGuard(state); !errors.Is(err, errFrameCleanupGuardActive) {
 		t.Fatalf("release failure did not survive restart: %v", err)
 	}
-	guard, guardErr := loadFrameCleanupGuard(state)
+	guard, guardErr := LoadFrameCleanupGuard(state)
 	restarted := &videoBrokerRuntime{frameCleanupErr: guardErr, frameCleanupGuard: guard}
 	if err := restarted.ensureChildLocked(context.Background()); !errors.Is(err, errFrameCleanupGuardActive) {
 		t.Fatalf("restart admitted hardware behind persisted guard: %v", err)
@@ -34,7 +34,7 @@ func TestFrameCleanupGuardSurvivesRuntimeRestart(t *testing.T) {
 	if err := os.WriteFile(path, []byte("invalid"), 0o640); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := loadFrameCleanupGuard(state); err == nil {
+	if _, err := LoadFrameCleanupGuard(state); err == nil {
 		t.Fatal("corrupt guard was treated as a clean release")
 	}
 }
@@ -43,7 +43,7 @@ func TestFrameCleanupTimeoutHoldsUntilOriginalRetirementConfirms(t *testing.T) {
 	state := t.TempDir()
 	persistFrameCleanupGuard(state, "incident-8", context.DeadlineExceeded)
 	path := filepath.Join(state, "camera", "frame-cleanup-guard.json")
-	if _, err := loadFrameCleanupGuard(state); !errors.Is(err, errFrameCleanupGuardActive) {
+	if _, err := LoadFrameCleanupGuard(state); !errors.Is(err, errFrameCleanupGuardActive) {
 		t.Fatalf("pending release was lost across restart: %v", err)
 	}
 	if err := clearPendingFrameCleanupGuard(state, "incident-8"); err != nil {
@@ -161,7 +161,7 @@ func TestStartupCleanupTransientFailureProvesReleaseWithoutGuard(t *testing.T) {
 	if rt.frameCleanupErr != nil || rt.frameCleanupGuard != nil {
 		t.Fatal("a proven release latched the cleanup guard")
 	}
-	if guard, err := loadFrameCleanupGuard(state); err != nil || guard != nil {
+	if guard, err := LoadFrameCleanupGuard(state); err != nil || guard != nil {
 		t.Fatalf("proven release left a restart guard: %v", err)
 	}
 }
@@ -182,7 +182,7 @@ func TestStartupCleanupTimeoutStaysPending(t *testing.T) {
 	if rt.pendingFrameCleanup != capture {
 		t.Fatal("timed-out retirement is no longer observable")
 	}
-	guard, err := loadFrameCleanupGuard(state)
+	guard, err := LoadFrameCleanupGuard(state)
 	if err == nil || guard == nil || guard.Reason != "cleanup_pending" ||
 		!strings.Contains(guard.Remediation, "pending") {
 		t.Fatalf("pending guard not published with its remedy: %+v %v", guard, err)

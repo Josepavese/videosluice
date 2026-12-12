@@ -12,8 +12,8 @@ import (
 	"strings"
 	"time"
 
-	in "github.com/Josepavese/videosluice/frameingress"
 	fd "github.com/Josepavese/videosluice/framedomain"
+	in "github.com/Josepavese/videosluice/frameingress"
 	peer "github.com/Josepavese/videosluice/framepeer"
 	"github.com/Josepavese/videosluice/internal/unixsocket"
 )

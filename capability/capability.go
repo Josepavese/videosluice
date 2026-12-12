@@ -6,6 +6,8 @@ package capability
 import (
 	"errors"
 	"fmt"
+	"os"
+	"path/filepath"
 	"sort"
 	"strings"
 	"time"
@@ -590,4 +592,19 @@ func uniqueNonEmpty(values []string) []string {
 		out = append(out, value)
 	}
 	return out
+}
+
+// ResolveEngineDirectory returns the product worker/plugin directory for
+// capability discovery: the configured absolute directory, else the bin
+// directory beside this process's executable. Every discovery consumer (the
+// broker, the discovery one-shot and the agentic surface) resolves the same
+// default here.
+func ResolveEngineDirectory(configured string) string {
+	if directory := strings.TrimSpace(configured); directory != "" {
+		return filepath.Clean(directory)
+	}
+	if executable, err := os.Executable(); err == nil {
+		return filepath.Join(filepath.Dir(executable), "bin")
+	}
+	return "bin"
 }

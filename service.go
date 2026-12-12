@@ -21,6 +21,14 @@ type StreamPerformance = broker.StreamPerformance
 type FrameCleanupGuardStatus = broker.FrameCleanupGuardStatus
 type StartOptions = broker.StartOptions
 
+// LoadFrameCleanupGuard returns the machine-visible status of the persisted
+// frame cleanup guard under a state directory, exactly as the broker applies
+// it at startup: identity, evidence and the exact remediation command. A
+// non-nil error holds capture admission for an active or invalid guard.
+func LoadFrameCleanupGuard(stateDirectory string) (*FrameCleanupGuardStatus, error) {
+	return broker.LoadFrameCleanupGuard(stateDirectory)
+}
+
 type Service struct {
 	inner *broker.Service
 
