@@ -29,6 +29,14 @@ func execute(name string, params map[string]string) (agentwire.Envelope, error) 
 		return statusGet(params)
 	case "routing.read":
 		return routingRead(params)
+	case "routing.preview":
+		return routingPreview(params)
+	case "routing.apply":
+		return routingApply(params)
+	case "routing.rollback":
+		return routingRollback(params)
+	case "routing.progress":
+		return routingProgress(params)
 	case "config.check":
 		return configCheck(params)
 	case "capabilities.discover":

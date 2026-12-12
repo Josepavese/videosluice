@@ -130,8 +130,8 @@ func mcpToolsList(params json.RawMessage) map[string]any {
 
 func mcpToolsCall(params json.RawMessage) (any, *mcpRPCError) {
 	requested := struct {
-		Name      string            `json:"name"`
-		Arguments map[string]string `json:"arguments"`
+		Name      string                     `json:"name"`
+		Arguments map[string]json.RawMessage `json:"arguments"`
 	}{}
 	if err := json.Unmarshal(params, &requested); err != nil {
 		return nil, &mcpRPCError{Code: -32602, Message: "invalid params: " + err.Error()}
@@ -140,10 +140,14 @@ func mcpToolsCall(params json.RawMessage) (any, *mcpRPCError) {
 	if !ok || requested.Name == "mcp.serve" {
 		return nil, &mcpRPCError{Code: -32602, Message: fmt.Sprintf("unknown tool %q", requested.Name)}
 	}
-	if capability.Name == "help.show" || capability.Name == "skill.show" {
-		return mcpMetaTool(capability.Name, requested.Arguments), nil
+	arguments, err := mcpArguments(requested.Arguments)
+	if err != nil {
+		return nil, &mcpRPCError{Code: -32602, Message: "invalid params: " + err.Error()}
 	}
-	envelope, err := execute(capability.Name, requested.Arguments)
+	if capability.Name == "help.show" || capability.Name == "skill.show" {
+		return mcpMetaTool(capability.Name, arguments), nil
+	}
+	envelope, err := execute(capability.Name, arguments)
 	if err != nil {
 		envelope = mustFail(capability.Name, err)
 	}
@@ -155,6 +159,35 @@ func mcpToolsCall(params json.RawMessage) (any, *mcpRPCError) {
 		"content": []map[string]any{{"type": "text", "text": string(payload)}},
 		"isError": !envelope.OK,
 	}, nil
+}
+
+// mcpArguments normalizes MCP tool arguments to the surface's parameter
+// strings: scalars pass through and arrays (repeatable parameters) are
+// comma-joined exactly as the CLI parameter parser accumulates them.
+func mcpArguments(raw map[string]json.RawMessage) (map[string]string, error) {
+	arguments := map[string]string{}
+	for name, value := range raw {
+		var scalar string
+		if err := json.Unmarshal(value, &scalar); err == nil {
+			arguments[name] = scalar
+			continue
+		}
+		var list []string
+		if err := json.Unmarshal(value, &list); err == nil {
+			arguments[name] = strings.Join(list, ",")
+			continue
+		}
+		var text any
+		if err := json.Unmarshal(value, &text); err != nil {
+			return nil, fmt.Errorf("argument %q is not valid JSON", name)
+		}
+		encoded, err := json.Marshal(text)
+		if err != nil {
+			return nil, fmt.Errorf("argument %q is not representable", name)
+		}
+		arguments[name] = string(encoded)
+	}
+	return arguments, nil
 }
 
 // mcpMetaTool serves the surface's own documentation capabilities through

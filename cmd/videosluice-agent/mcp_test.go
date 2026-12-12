@@ -127,6 +127,50 @@ func TestMCPServerNegotiatesListsAndCalls(t *testing.T) {
 	}
 }
 
+func TestMCPToolPagesAcrossRequestsPartitionTheSurface(t *testing.T) {
+	var out bytes.Buffer
+	requests := []string{
+		`{"jsonrpc":"2.0","id":1,"method":"tools/list","params":{"cursor":""}}`,
+		`{"jsonrpc":"2.0","id":2,"method":"tools/list","params":{"cursor":"routing.apply"}}`,
+		`{"jsonrpc":"2.0","id":3,"method":"tools/list","params":{"cursor":""}}`,
+	}
+	if code := serveMCP(strings.NewReader(strings.Join(requests, "\n")+"\n"), &out); code != 0 {
+		t.Fatalf("server exited with %d", code)
+	}
+	lines := strings.Split(strings.TrimSpace(out.String()), "\n")
+	if len(lines) != 3 {
+		t.Fatalf("expected 3 responses, got %d", len(lines))
+	}
+	first := decodeRPC(t, lines[0])["result"].(map[string]any)
+	second := decodeRPC(t, lines[1])["result"].(map[string]any)
+	again := decodeRPC(t, lines[2])["result"].(map[string]any)
+	names := func(result map[string]any) []string {
+		collected := []string{}
+		for _, entry := range result["tools"].([]any) {
+			collected = append(collected, entry.(map[string]any)["name"].(string))
+		}
+		return collected
+	}
+	seen := map[string]bool{}
+	for _, name := range append(names(first), names(second)...) {
+		if seen[name] {
+			t.Fatalf("tool %s listed twice across pages", name)
+		}
+		seen[name] = true
+	}
+	for _, tool := range agentwire.MCPToolsFor(agentwire.DefaultRegistry) {
+		if !seen[tool.Name] {
+			t.Fatalf("tool %s missing from the paged surface", tool.Name)
+		}
+	}
+	firstAgain := names(again)
+	for index, name := range names(first) {
+		if firstAgain[index] != name {
+			t.Fatalf("tools/list order is unstable: %v vs %v", names(first), firstAgain)
+		}
+	}
+}
+
 func TestMCPToolCallRunsTheRealCapability(t *testing.T) {
 	status := fixtureStatus()
 	socket := serveOnce(t, func(connection net.Conn) {

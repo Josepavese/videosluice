@@ -366,6 +366,181 @@ var DefaultRegistry = mustRegistry(
 		},
 		SeeAlso: []string{"guard.inspect", "config.check"},
 	},
+	Capability{
+		Name:    "routing.preview",
+		Summary: "Preview a routing change transactionally without touching the plan.",
+		Contract: "Issues the preview action of video-broker.routing-control.v2: the routing store " +
+			"performs the same catalog, revision and graph validation an apply would perform and " +
+			"then releases its lock without changing the plan. The aggregate reports what would " +
+			"change: current and candidate revision, the exact expected_revision the later apply " +
+			"must present (apply_expected_revision), and the exact changed source and stream IDs. " +
+			"detail carries the complete preview with the per-change records. Preview is not a " +
+			"reservation: a later apply can still conflict and must be re-decided from a fresh " +
+			"routing.read. The request is refused unless expected_revision matches the plan the " +
+			"change replaces and at least one selection is present.",
+		Params: []Param{
+			{Name: "routing-control-socket", Kind: "flag", Type: "string", Required: true,
+				Contract: "Absolute path of the standalone routing control socket."},
+			{Name: "expected-revision", Kind: "flag", Type: "int", Required: true,
+				Contract: "Plan revision the change replaces, as returned by routing.read or by a " +
+					"previous preview (apply_expected_revision). Compare-and-swap: the store refuses " +
+					"any other revision and nothing changes."},
+			{Name: "selection", Kind: "flag", Type: "string", Required: true, Repeatable: true,
+				Contract: "Stream selection as stream=option, repeatable; the option ID comes from " +
+					"the catalog (routing.read --stream). At least one selection is required."},
+			{Name: "source-selection", Kind: "flag", Type: "string", Required: false, Repeatable: true,
+				Contract: "Source mode selection as source=mode, repeatable; the mode ID comes from the " +
+					"catalog source modes."},
+		},
+		Outputs: []OutputField{
+			{Name: "summary.current_revision", Contract: "Plan revision the store validated against.",
+				Budget: "Scalar."},
+			{Name: "summary.candidate_revision", Contract: "Plan revision the change would create.",
+				Budget: "Scalar."},
+			{Name: "summary.apply_expected_revision", Contract: "The exact expected_revision a later routing.apply must present.",
+				Budget: "Scalar; chain preview to apply without a re-read."},
+			{Name: "summary.changed_source_ids", Contract: "Exact source IDs whose mode would change.",
+				Budget: "ID list; the change records are in detail."},
+			{Name: "summary.changed_stream_ids", Contract: "Exact stream IDs whose selection would change.",
+				Budget: "ID list; the change records are in detail."},
+			{Name: "detail", Contract: "The complete preview record including every per-change record and the candidate plan.",
+				Budget: "Complete for the previewed scope; the change maps are bounded by the selections themselves."},
+			{Name: "omitted", Contract: "Declared reduction when the response carries catalog, plan or runtime aggregates.",
+				Budget: "Continue points to routing.read for those."},
+		},
+		SideEffects: ReadOnly,
+		Invariants: []string{
+			"Preview is not a reservation: it holds no lock and guarantees nothing about a later apply.",
+			"Catalog IDs are opaque: never infer device paths, codecs or hardware policy from them.",
+		},
+		Examples: []Example{
+			{Command: "videosluice-agent routing preview --routing-control-socket /run/videosluice/routing.sock --expected-revision 3 --selection live=live-balanced",
+				Result: "envelope with the changed IDs and apply_expected_revision for the follow-up apply"},
+		},
+		SeeAlso: []string{"routing.apply", "routing.read"},
+	},
+	Capability{
+		Name:    "routing.apply",
+		Summary: "Apply routing selections transactionally under compare-and-swap revision control.",
+		Contract: "Issues the apply action of video-broker.routing-control.v2: one routing " +
+			"transaction owned by the routing store rebinds the selected streams and sources and " +
+			"persists the resulting plan. The request is refused unless expected_revision matches " +
+			"the plan the change replaces: on a revision conflict nothing changes — re-read " +
+			"routing.read and decide again, never retry blindly with a stale revision. The store " +
+			"assigns the operation_id and returns the operation snapshot; use routing.progress with " +
+			"that ID to follow an asynchronous apply to its terminal state. The aggregate reports " +
+			"the operation state and the resulting plan revision and selections; detail carries the " +
+			"complete operation snapshot. A refused apply is always an error envelope with the " +
+			"store's exact code and phase.",
+		Params: []Param{
+			{Name: "routing-control-socket", Kind: "flag", Type: "string", Required: true,
+				Contract: "Absolute path of the standalone routing control socket."},
+			{Name: "expected-revision", Kind: "flag", Type: "int", Required: true,
+				Contract: "Plan revision the change replaces (routing.read plan revision, or the " +
+					"apply_expected_revision of a preview). Compare-and-swap: mandatory, never zero."},
+			{Name: "selection", Kind: "flag", Type: "string", Required: true, Repeatable: true,
+				Contract: "Stream selection as stream=option, repeatable; at least one is required."},
+			{Name: "source-selection", Kind: "flag", Type: "string", Required: false, Repeatable: true,
+				Contract: "Source mode selection as source=mode, repeatable."},
+		},
+		Outputs: []OutputField{
+			{Name: "summary.operation", Contract: "Operation identity and state: id, action, state, phase, expected_revision, started_at, finished_at.",
+				Budget: "Scalars; the complete snapshot is in detail."},
+			{Name: "summary.plan", Contract: "Resulting plan revision and the effective selection per stream when the operation completed.",
+				Budget: "Small map bounded by the stream count."},
+			{Name: "detail", Contract: "The complete operation snapshot including its error when it failed.",
+				Budget: "Complete and immutable."},
+			{Name: "omitted", Contract: "Declared reduction when the response carries catalog, plan or runtime aggregates.",
+				Budget: "Continue points to routing.read for those."},
+		},
+		SideEffects: Mutating,
+		Invariants: []string{
+			"Expected-revision is mandatory: the store refuses a zero or stale revision and nothing changes.",
+			"The store assigns operation IDs; an apply never takes one from the caller.",
+			"On revision conflict: re-read, re-decide. Blind retries with a stale revision are forbidden.",
+			"The transaction is owned by the routing store; selections are persisted with their rollback state.",
+		},
+		Examples: []Example{
+			{Command: "videosluice-agent routing apply --routing-control-socket /run/videosluice/routing.sock --expected-revision 3 --selection live=live-balanced",
+				Result: "envelope with the operation state and the resulting plan revision"},
+		},
+		SeeAlso: []string{"routing.preview", "routing.rollback", "routing.progress"},
+	},
+	Capability{
+		Name:    "routing.rollback",
+		Summary: "Roll back the last persisted routing change transactionally under CAS.",
+		Contract: "Issues the rollback action of video-broker.routing-control.v2: one transaction " +
+			"owned by the routing store restores the plan's persisted rollback selections. The " +
+			"request carries no selections and is refused unless expected_revision matches the " +
+			"plan being rolled back; on conflict nothing changes and the agent must re-read and " +
+			"decide again. The store assigns the operation_id and returns the operation snapshot; " +
+			"routing.progress follows it. The aggregate reports the operation state and resulting " +
+			"plan; detail carries the complete snapshot.",
+		Params: []Param{
+			{Name: "routing-control-socket", Kind: "flag", Type: "string", Required: true,
+				Contract: "Absolute path of the standalone routing control socket."},
+			{Name: "expected-revision", Kind: "flag", Type: "int", Required: true,
+				Contract: "Plan revision being rolled back (routing.read plan revision). Compare-and-swap: mandatory."},
+		},
+		Outputs: []OutputField{
+			{Name: "summary.operation", Contract: "Operation identity and state: id, action, state, phase, expected_revision, started_at, finished_at.",
+				Budget: "Scalars; the complete snapshot is in detail."},
+			{Name: "summary.plan", Contract: "Resulting plan revision and the restored selection per stream when the operation completed.",
+				Budget: "Small map bounded by the stream count."},
+			{Name: "detail", Contract: "The complete operation snapshot including its error when it failed.",
+				Budget: "Complete and immutable."},
+			{Name: "omitted", Contract: "Declared reduction when the response carries catalog, plan or runtime aggregates.",
+				Budget: "Continue points to routing.read for those."},
+		},
+		SideEffects: Mutating,
+		Invariants: []string{
+			"Expected-revision is mandatory: the store refuses a zero or stale revision and nothing changes.",
+			"Rollback carries no selections: it restores the persisted rollback state, never an invented target.",
+			"On revision conflict: re-read, re-decide. Blind retries with a stale revision are forbidden.",
+		},
+		Examples: []Example{
+			{Command: "videosluice-agent routing rollback --routing-control-socket /run/videosluice/routing.sock --expected-revision 4",
+				Result: "envelope with the rollback operation state and the restored plan"},
+		},
+		SeeAlso: []string{"routing.apply", "routing.progress"},
+	},
+	Capability{
+		Name:    "routing.progress",
+		Summary: "Read one snapshot of a routing operation's progress.",
+		Contract: "Issues the progress action of video-broker.routing-control.v2 for exactly one " +
+			"operation ID and returns its immutable snapshot: state, phase, expected revision, " +
+			"start and finish times, resulting plan when completed and the exact error when it " +
+			"failed. Progress is one observation instant: an operation in a non-terminal state " +
+			"converges on its own and needs no repeated commands; poll again only while a decision " +
+			"depends on the outcome. An unknown or malformed operation ID is refused by the store " +
+			"and reported as a machine-readable error.",
+		Params: []Param{
+			{Name: "routing-control-socket", Kind: "flag", Type: "string", Required: true,
+				Contract: "Absolute path of the standalone routing control socket."},
+			{Name: "operation-id", Kind: "flag", Type: "string", Required: true,
+				Contract: "Exact operation ID returned by routing.apply or routing.rollback."},
+		},
+		Outputs: []OutputField{
+			{Name: "summary.operation", Contract: "Operation identity and state: id, action, state, phase, expected_revision, started_at, finished_at.",
+				Budget: "Scalars; the complete snapshot is in detail."},
+			{Name: "summary.plan", Contract: "Resulting plan revision and selections when the operation completed.",
+				Budget: "Small map bounded by the stream count."},
+			{Name: "detail", Contract: "The complete operation snapshot including its error when it failed.",
+				Budget: "Complete and immutable."},
+			{Name: "omitted", Contract: "Declared reduction when the response carries catalog, plan or runtime aggregates.",
+				Budget: "Continue points to routing.read for those."},
+		},
+		SideEffects: ReadOnly,
+		Invariants: []string{
+			"Progress observes; it never advances, retries or cancels an operation.",
+			"Terminal states are final: a finished operation keeps its snapshot immutable.",
+		},
+		Examples: []Example{
+			{Command: "videosluice-agent routing progress --routing-control-socket /run/videosluice/routing.sock --operation-id 20261212T170000Z-7f3a",
+				Result: "envelope with the operation state and, when finished, the resulting plan"},
+		},
+		SeeAlso: []string{"routing.apply", "routing.read"},
+	},
 )
 
 func mustRegistry(capabilities ...Capability) *Registry {

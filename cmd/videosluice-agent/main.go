@@ -138,8 +138,12 @@ func parseParams(capability agentwire.Capability, args []string) (map[string]str
 				return nil, fmt.Errorf("parameter %q requires a %s value", argument, spec.Type)
 			}
 			i++
-			if previous, duplicate := params[spec.Name]; duplicate && !spec.Repeatable {
-				return nil, fmt.Errorf("parameter %q is not repeatable (already %q)", argument, previous)
+			if previous, duplicate := params[spec.Name]; duplicate {
+				if !spec.Repeatable {
+					return nil, fmt.Errorf("parameter %q is not repeatable (already %q)", argument, previous)
+				}
+				params[spec.Name] = previous + "," + args[i]
+				continue
 			}
 			params[spec.Name] = args[i]
 			continue

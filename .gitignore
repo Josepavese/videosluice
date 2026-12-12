@@ -4,3 +4,6 @@
 __pycache__/
 *.so
 /videosluice
+/videosluice-agent
+/video-broker
+/video-ingest-gst
