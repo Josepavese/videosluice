@@ -45,6 +45,9 @@ func run(args []string, stdout, stderr io.Writer) int {
 		fmt.Fprintf(stderr, "refused: %v\n\nrun: %s help %s\n", err, invocation, capability.Name)
 		return 2
 	}
+	if capability.Name == "mcp.serve" {
+		return serveMCP(os.Stdin, stdout)
+	}
 	envelope, err := execute(capability.Name, params)
 	if err != nil {
 		envelope = mustFail(capability.Name, err)
@@ -123,7 +126,7 @@ func parseParams(capability agentwire.Capability, args []string) (map[string]str
 	for i := 0; i < len(args); i++ {
 		argument := args[i]
 		if len(argument) > 2 && argument[:2] == "--" {
-			spec, ok := findParam(capability, argument)
+			spec, ok := findParam(capability, argument[2:])
 			if !ok {
 				return nil, fmt.Errorf("unknown parameter %q", argument)
 			}
@@ -160,16 +163,15 @@ func parseParams(capability agentwire.Capability, args []string) (map[string]str
 	}
 	for _, spec := range capability.Params {
 		if spec.Required && spec.Kind == "flag" && params[spec.Name] == "" {
-			return nil, fmt.Errorf("required parameter %s is missing", spec.Name)
+			return nil, fmt.Errorf("required parameter --%s is missing", spec.Name)
 		}
 	}
 	return params, nil
 }
 
-func findParam(capability agentwire.Capability, argument string) (agentwire.Param, bool) {
-	name := argument[2:]
+func findParam(capability agentwire.Capability, name string) (agentwire.Param, bool) {
 	for _, spec := range capability.Params {
-		if spec.Kind == "flag" && spec.Name == "--"+name {
+		if spec.Kind == "flag" && spec.Name == name {
 			return spec, true
 		}
 	}

@@ -35,7 +35,7 @@ func execute(name string, params map[string]string) (agentwire.Envelope, error) 
 }
 
 func statusGet(params map[string]string) (agentwire.Envelope, error) {
-	socket, err := absoluteSocketPath(params["--status-socket"])
+	socket, err := absoluteSocketPath(params["status-socket"])
 	if err != nil {
 		return agentwire.Envelope{}, err
 	}
@@ -48,7 +48,7 @@ func statusGet(params map[string]string) (agentwire.Envelope, error) {
 	if err != nil {
 		return agentwire.Envelope{}, err
 	}
-	if source := params["--source"]; source != "" {
+	if source := params["source"]; source != "" {
 		record, ok := status.Sources[source]
 		if !ok {
 			return agentwire.Fail("status.get", map[string]string{"status_socket": socket},
@@ -57,7 +57,7 @@ func statusGet(params map[string]string) (agentwire.Envelope, error) {
 		}
 		return envelope.WithDetail(record)
 	}
-	if stream := params["--stream"]; stream != "" {
+	if stream := params["stream"]; stream != "" {
 		record, ok := status.Streams[stream]
 		if !ok {
 			return agentwire.Fail("status.get", map[string]string{"status_socket": socket},
@@ -178,7 +178,7 @@ func readStatus(socket string) (videobroker.Status, error) {
 }
 
 func routingRead(params map[string]string) (agentwire.Envelope, error) {
-	socket, err := absoluteSocketPath(params["--routing-control-socket"])
+	socket, err := absoluteSocketPath(params["routing-control-socket"])
 	if err != nil {
 		return agentwire.Envelope{}, err
 	}
@@ -203,7 +203,7 @@ func routingRead(params map[string]string) (agentwire.Envelope, error) {
 	if err != nil {
 		return agentwire.Envelope{}, err
 	}
-	if stream := params["--stream"]; stream != "" {
+	if stream := params["stream"]; stream != "" {
 		if response.Catalog == nil {
 			return agentwire.Fail("routing.read", map[string]string{"routing_control_socket": socket},
 				&agentwire.CommandError{Code: "no_catalog", Message: "the control response carries no catalog"})

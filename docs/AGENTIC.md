@@ -46,6 +46,19 @@ see-also). `videosluice-agent help` is the authoritative contract of each
 command; an agent reads it before a first use of a mutating or
 administrative capability and after every surface upgrade.
 
+## Projections
+
+The CLI is the reference projection. The MCP projection
+(`videosluice-agent mcp serve`) exposes every capability as one MCP tool over
+the same registry and the same implementations, with the same envelope
+contract in the tool result. Its budget rules are the surface's rules:
+`tools/list` is paginated by cursor so the tool listing can never flood a
+client's context, tool descriptions carry the contract while deferring the
+exhaustive output and budget reference to the `help.show` tool, and the skill
+is the resource `videosluice://skill`. The transport's own `mcp` group is
+excluded from `tools/list` — it is the serving transport — and that exclusion
+is declared in the capability contract, never silent.
+
 ## Skill
 
 `skills/videosluice-agent/SKILL.md` is the single copy of the agent skill:

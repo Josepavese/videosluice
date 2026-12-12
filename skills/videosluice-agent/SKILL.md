@@ -27,14 +27,24 @@ Every command returns one JSON envelope (`videosluice.agentic.envelope.v1`):
 - `summary` — bounded and aggregated; always safe for your context.
 - `detail` — the complete data of exactly the scope you requested.
 - `omitted` — present whenever the response carries less than the complete
-  state: it names the exact counts and the **exact command** that retrieves
-  the remainder. Silent truncation is a protocol violation and never happens.
+  state: it names the exact counts, the exact identifiers and the **exact
+  command** that retrieves the remainder. Silent truncation is a protocol
+  violation and never happens.
 - `error` — machine-readable failure with code and message.
 
 Discipline: prefer the aggregate; drill down with the documented `continue`
 command or the `--source`/`--stream` scopes only when a decision needs the
 detail; never guess missing data — if it is not in the envelope, it is listed
 in `omitted` or absent from the product state.
+
+## MCP mode
+
+`videosluice-agent mcp serve` speaks the Model Context Protocol on stdio:
+every capability is one MCP tool (same implementations, same envelope), the
+skill is the resource `videosluice://skill`, and `tools/list` is paginated so
+the surface never floods your context in one listing. Tool descriptions
+carry the contract and defer the exhaustive output and budget reference to
+the `help.show` tool.
 
 ## Operating discipline
 

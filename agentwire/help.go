@@ -82,7 +82,11 @@ func RenderCapabilityHelp(registry *Registry, invocation string, capability Capa
 		if param.Default != "" {
 			definition = fmt.Sprintf(" default=%q", param.Default)
 		}
-		fmt.Fprintf(&out, "  %s (%s %s%s%s%s)\n", param.Name, param.Kind, param.Type, required, repeatable, definition)
+		display := param.Name
+		if param.Kind == "flag" {
+			display = "--" + display
+		}
+		fmt.Fprintf(&out, "  %s (%s %s%s%s%s)\n", display, param.Kind, param.Type, required, repeatable, definition)
 		fmt.Fprintf(&out, "      %s\n", wrap(param.Contract, 72, "      "))
 	}
 	out.WriteString("\nOUTPUT (envelope " + EnvelopeSchema + ")\n")

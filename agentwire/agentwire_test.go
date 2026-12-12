@@ -25,7 +25,7 @@ func TestRegistryRefusesIncompleteCapabilities(t *testing.T) {
 			return c
 		},
 		"param undocumented": func(c Capability) Capability {
-			c.Params = []Param{{Name: "--x", Kind: "flag", Type: "string", Contract: "x"}}
+			c.Params = []Param{{Name: "x", Kind: "flag", Type: "string", Contract: "x"}}
 			return c
 		},
 		"missing examples":    func(c Capability) Capability { c.Examples = nil; return c },

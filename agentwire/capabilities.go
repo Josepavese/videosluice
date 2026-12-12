@@ -78,14 +78,14 @@ var DefaultRegistry = mustRegistry(
 			"media state advances continuously, so act on states and counters, not on timing. " +
 			"An unreachable or silent socket is an error, never an empty success.",
 		Params: []Param{
-			{Name: "--status-socket", Kind: "flag", Type: "string", Required: true,
+			{Name: "status-socket", Kind: "flag", Type: "string", Required: true,
 				Contract: "Absolute path of the broker status socket (the owner-only control " +
 					"endpoint configured in the broker plan). Relative paths are refused."},
-			{Name: "--source", Kind: "flag", Type: "string", Required: false,
+			{Name: "source", Kind: "flag", Type: "string", Required: false,
 				Contract: "Exact source ID from the status contract. Returns that source's complete " +
 					"record in detail alongside the aggregate summary; unknown IDs are refused with " +
 					"the valid ID list."},
-			{Name: "--stream", Kind: "flag", Type: "string", Required: false,
+			{Name: "stream", Kind: "flag", Type: "string", Required: false,
 				Contract: "Exact stream ID from the status contract. Returns that stream's complete " +
 					"record in detail alongside the aggregate summary; unknown IDs are refused with " +
 					"the valid ID list. Mutually exclusive with --source."},
@@ -135,10 +135,10 @@ var DefaultRegistry = mustRegistry(
 			"infer device paths, codecs or hardware policy from them. This command is read-only; " +
 			"mutations belong to future capabilities that will require expected_revision.",
 		Params: []Param{
-			{Name: "--routing-control-socket", Kind: "flag", Type: "string", Required: true,
+			{Name: "routing-control-socket", Kind: "flag", Type: "string", Required: true,
 				Contract: "Absolute path of the standalone routing control socket configured on the " +
 					"broker command line. Relative paths are refused."},
-			{Name: "--stream", Kind: "flag", Type: "string", Required: false,
+			{Name: "stream", Kind: "flag", Type: "string", Required: false,
 				Contract: "Exact stream ID from the catalog. Returns that stream's complete option " +
 					"catalog and live runtime in detail; unknown IDs are refused with the valid ID list."},
 		},
@@ -166,6 +166,37 @@ var DefaultRegistry = mustRegistry(
 				Result: "the complete option catalog and runtime of the live stream in detail"},
 		},
 		SeeAlso: []string{"status.get"},
+	},
+	Capability{
+		Name:    "mcp.serve",
+		Summary: "Serve this capability registry as a Model Context Protocol server on stdio.",
+		Contract: "Runs the MCP transport of the agentic surface on the process standard input and " +
+			"output, speaking newline-delimited JSON-RPC 2.0. Every registry capability except the " +
+			"transport's own mcp group is projected as one MCP tool: the tool input schema is built " +
+			"from the documented parameters and tools/call executes the same implementations the CLI " +
+			"uses, returning the videosluice.agentic.envelope.v1 as text content with isError bound " +
+			"to the envelope outcome. tools/list is paginated by cursor so a growing surface can " +
+			"never flood the client context in one listing, and tool descriptions point to help.show " +
+			"for the complete output and budget reference. The agent skill is exposed as the " +
+			"resource videosluice://skill. Methods: initialize, ping, tools/list, tools/call, " +
+			"resources/list, resources/read; notifications receive no response. The server serves " +
+			"one client and exits on end of input.",
+		Params: nil,
+		Outputs: []OutputField{
+			{Name: "jsonrpc stream", Contract: "Newline-delimited JSON-RPC 2.0 messages on stdout, one response per request.",
+				Budget: "tools/list returns at most one page of tools per call with nextCursor; tool " +
+					"descriptions carry the contract but defer the exhaustive output and budget " +
+					"reference to help.show; tools/call returns exactly one envelope."},
+		},
+		SideEffects: Meta,
+		Invariants: []string{
+			"The MCP projection never bypasses the registry: a tool exists only for a declared capability.",
+			"The mcp group is excluded from tools/list because it is the transport serving that listing.",
+		},
+		Examples: []Example{
+			{Command: "videosluice-agent mcp serve", Result: "an MCP server on stdio exposing every capability as a tool and the skill as a resource"},
+		},
+		SeeAlso: []string{"help.show", "skill.show"},
 	},
 )
 
