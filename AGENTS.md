@@ -28,6 +28,8 @@ Canonical instructions for contributors and agents. Read `docs/ARCHITECTURE.md`,
 - Run `scripts/check.sh` and artifact installer tests before publication.
   Tag only the exact commit whose CI passed. Linux amd64/arm64 are supported;
   new OS support requires complete PAL providers, packaging and runtime proof.
+  `SHA256SUMS` must cover every published asset of a release; regenerate it
+  with `scripts/release-checksums.sh` after adding any asset.
 - Never publish credentials, private captures, customer identifiers or raw live
   logs. Review scoped diffs and the complete public file set before pushing.
 - Installed, operational, functional and hardware-qualified are separate claims.

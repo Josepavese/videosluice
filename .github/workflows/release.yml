@@ -40,8 +40,8 @@ jobs:
           merge-multiple: true
       - run: |
           cd "$RUNNER_TEMP/release"
-          cat *.sha256 > SHA256SUMS
           cp "$GITHUB_WORKSPACE/install/install.sh" "$GITHUB_WORKSPACE/install/install.py" .
-          gh release create "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --title "VideoSluice $GITHUB_REF_NAME" --generate-notes ./*.tar.gz SHA256SUMS install.sh install.py
+          gh release create "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --title "VideoSluice $GITHUB_REF_NAME" --generate-notes ./*.tar.gz install.sh install.py
+          "$GITHUB_WORKSPACE/scripts/release-checksums.sh" "$GITHUB_REF_NAME"
         env:
           GH_TOKEN: ${{ github.token }}
