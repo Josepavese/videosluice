@@ -16,6 +16,7 @@ export GOWORK=off
 cd "$root"
 go build -trimpath -o "$stage/videosluice" ./cmd/video-broker
 go build -trimpath -o "$stage/bin/video-ingest-gst" ./cmd/video-ingest-gst
+go build -trimpath -o "$stage/videosluice-agent" ./cmd/videosluice-agent
 VIDEO_BROKER_OUTPUT_DIR="$stage/bin" bash native/build_frame_peer.sh
 VIDEO_BROKER_OUTPUT_DIR="$stage/bin" bash native/build_gst_tone_plugin.sh
 if [ "$variant" = rdkx5 ]; then VIDEO_BROKER_OUTPUT_DIR="$stage/bin" bash native/build_rdkx5_hbn_bridge.sh; fi

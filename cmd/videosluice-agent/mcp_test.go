@@ -3,6 +3,7 @@ package main
 import (
 	"bytes"
 	"encoding/json"
+	"fmt"
 	"net"
 	"strings"
 	"testing"
@@ -131,42 +132,63 @@ func TestMCPToolPagesAcrossRequestsPartitionTheSurface(t *testing.T) {
 	var out bytes.Buffer
 	requests := []string{
 		`{"jsonrpc":"2.0","id":1,"method":"tools/list","params":{"cursor":""}}`,
-		`{"jsonrpc":"2.0","id":2,"method":"tools/list","params":{"cursor":"routing.apply"}}`,
-		`{"jsonrpc":"2.0","id":3,"method":"tools/list","params":{"cursor":""}}`,
+		`{"jsonrpc":"2.0","id":2,"method":"tools/list","params":{"cursor":""}}`,
 	}
 	if code := serveMCP(strings.NewReader(strings.Join(requests, "\n")+"\n"), &out); code != 0 {
 		t.Fatalf("server exited with %d", code)
 	}
 	lines := strings.Split(strings.TrimSpace(out.String()), "\n")
-	if len(lines) != 3 {
-		t.Fatalf("expected 3 responses, got %d", len(lines))
+	if len(lines) != 2 {
+		t.Fatalf("expected 2 responses, got %d", len(lines))
 	}
-	first := decodeRPC(t, lines[0])["result"].(map[string]any)
-	second := decodeRPC(t, lines[1])["result"].(map[string]any)
-	again := decodeRPC(t, lines[2])["result"].(map[string]any)
-	names := func(result map[string]any) []string {
-		collected := []string{}
-		for _, entry := range result["tools"].([]any) {
-			collected = append(collected, entry.(map[string]any)["name"].(string))
-		}
-		return collected
-	}
+	// Walk the whole paged surface across separate requests and require the
+	// pages to partition it exactly: no gap, no duplicate, stable order.
 	seen := map[string]bool{}
-	for _, name := range append(names(first), names(second)...) {
-		if seen[name] {
-			t.Fatalf("tool %s listed twice across pages", name)
+	cursor := ""
+	requestID := 3
+	for pages := 0; ; pages++ {
+		if pages > 10 {
+			t.Fatal("pagination does not terminate")
 		}
-		seen[name] = true
+		var response map[string]any
+		if pages == 0 {
+			response = decodeRPC(t, lines[0])
+		} else {
+			var walked bytes.Buffer
+			request := fmt.Sprintf(`{"jsonrpc":"2.0","id":%d,"method":"tools/list","params":{"cursor":%q}}`, requestID, cursor)
+			requestID++
+			if code := serveMCP(strings.NewReader(request+"\n"), &walked); code != 0 {
+				t.Fatalf("server exited with %d", code)
+			}
+			response = decodeRPC(t, strings.TrimSpace(walked.String()))
+		}
+		result := response["result"].(map[string]any)
+		for _, entry := range result["tools"].([]any) {
+			name := entry.(map[string]any)["name"].(string)
+			if seen[name] {
+				t.Fatalf("tool %s listed twice across pages", name)
+			}
+			seen[name] = true
+		}
+		next, _ := result["nextCursor"].(string)
+		if next == "" {
+			break
+		}
+		cursor = next
 	}
 	for _, tool := range agentwire.MCPToolsFor(agentwire.DefaultRegistry) {
 		if !seen[tool.Name] {
 			t.Fatalf("tool %s missing from the paged surface", tool.Name)
 		}
 	}
-	firstAgain := names(again)
-	for index, name := range names(first) {
-		if firstAgain[index] != name {
-			t.Fatalf("tools/list order is unstable: %v vs %v", names(first), firstAgain)
+	again := decodeRPC(t, lines[1])["result"].(map[string]any)
+	firstOrder := []string{}
+	for _, entry := range decodeRPC(t, lines[0])["result"].(map[string]any)["tools"].([]any) {
+		firstOrder = append(firstOrder, entry.(map[string]any)["name"].(string))
+	}
+	for index, entry := range again["tools"].([]any) {
+		if entry.(map[string]any)["name"].(string) != firstOrder[index] {
+			t.Fatalf("tools/list order is unstable: %v vs %v", firstOrder, again["tools"])
 		}
 	}
 }

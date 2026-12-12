@@ -144,7 +144,7 @@ func mcpToolsCall(params json.RawMessage) (any, *mcpRPCError) {
 	if err != nil {
 		return nil, &mcpRPCError{Code: -32602, Message: "invalid params: " + err.Error()}
 	}
-	if capability.Name == "help.show" || capability.Name == "skill.show" {
+	if capability.Name == "help.show" || capability.Name == "skill.show" || capability.Name == "wiki.show" {
 		return mcpMetaTool(capability.Name, arguments), nil
 	}
 	envelope, err := execute(capability.Name, arguments)
@@ -210,6 +210,12 @@ func mcpMetaTool(name string, arguments map[string]string) map[string]any {
 		text = agentskill.Text
 		if arguments["mode"] == "path" {
 			text = agentskill.AssetPath
+		}
+	case "wiki.show":
+		rendered, err := agentwire.RenderWiki(agentwire.DefaultRegistry, invocation, arguments["page"])
+		text = rendered
+		if err != nil {
+			text = fmt.Sprintf("unknown wiki page %q; run wiki.show with page root for the index", arguments["page"])
 		}
 	}
 	return map[string]any{

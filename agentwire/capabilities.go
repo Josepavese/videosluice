@@ -199,6 +199,37 @@ var DefaultRegistry = mustRegistry(
 		SeeAlso: []string{"help.show", "skill.show"},
 	},
 	Capability{
+		Name:    "wiki.show",
+		Summary: "Navigate the generated wiki of the agentic surface, one page at a time.",
+		Contract: "Renders one navigable wiki page generated from the capability registry at " +
+			"request time: the index and orientation map (root), a group page listing its " +
+			"capabilities, or a capability page carrying that capability's complete contract with " +
+			"its see-also links as wiki targets. The wiki adds navigation only and never restates " +
+			"a contract away from its source, so every fact has one owner. Documentation is never " +
+			"aggregated: one call returns exactly one page and the index lists every page. Unknown " +
+			"pages are refused with the valid page map. Read this from the skill when you need " +
+			"depth beyond the command tree; read help before a first use of a mutating capability.",
+		Params: []Param{
+			{Name: "page", Kind: "arg", Type: "string", Required: false, Default: "root",
+				Contract: "Wiki page: root (the index), a bare group name (for example status), or a " +
+					"capability name (for example status.get)."},
+		},
+		Outputs: []OutputField{
+			{Name: "wiki page", Contract: "One complete navigable page: index, group page or capability contract with navigation.",
+				Budget: "Exactly one page per call; documentation is never aggregated or truncated."},
+		},
+		SideEffects: ReadOnly,
+		Invariants: []string{
+			"The wiki is generated from the registry: it never becomes a second description of a command.",
+			"Documentation is never aggregated: one call, one complete page.",
+		},
+		Examples: []Example{
+			{Command: "videosluice-agent wiki show", Result: "the wiki index with every page mapped"},
+			{Command: "videosluice-agent wiki show routing.apply", Result: "the routing.apply page: complete contract plus wiki navigation"},
+		},
+		SeeAlso: []string{"help.show", "skill.show"},
+	},
+	Capability{
 		Name:    "config.check",
 		Summary: "Validate a broker configuration and summarize its normalized product graph.",
 		Contract: "Loads the configuration document with the same public loader the broker applies " +

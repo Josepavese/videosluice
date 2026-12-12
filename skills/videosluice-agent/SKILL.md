@@ -9,6 +9,12 @@ file.
 
 ## Orientation in three reads
 
+Optional depth: `videosluice-agent wiki show` renders the navigable wiki of
+the surface — the index maps every page; `wiki show <group>` lists a group and
+`wiki show <group>.<verb>` is that command's page with its cross-links. One
+call returns exactly one page; the wiki is generated from the command
+registry, so it never disagrees with the help.
+
 1. `videosluice-agent help` — the command tree and the output contract.
 2. `videosluice-agent help <group> <verb>` — the full contract of the one
    command you are about to use: every parameter, every output field, side

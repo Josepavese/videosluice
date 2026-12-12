@@ -48,6 +48,15 @@ func run(args []string, stdout, stderr io.Writer) int {
 	if capability.Name == "mcp.serve" {
 		return serveMCP(os.Stdin, stdout)
 	}
+	if capability.Name == "wiki.show" {
+		page, err := agentwire.RenderWiki(agentwire.DefaultRegistry, invocation, params["page"])
+		if err != nil {
+			fmt.Fprintf(stderr, "refused: %v\n\nrun: %s help wiki.show\n", err, invocation)
+			return 2
+		}
+		fmt.Fprint(stdout, page)
+		return 0
+	}
 	envelope, err := execute(capability.Name, params)
 	if err != nil {
 		envelope = mustFail(capability.Name, err)
